@@ -1,0 +1,9 @@
+.venv
+__pycache__
+*.pyc
+.DS_Store
+huss_tracker.py
+huss_music.wav
+huss.mp3
+requirements.txt
+README.md
