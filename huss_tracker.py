@@ -319,46 +319,100 @@ def detect_dab(pose_landmarks) -> bool:
 # Main Application Loop
 # ==============================================================================
 
-def open_camera(camera_index: int) -> Optional[cv2.VideoCapture]:
-    """Open webcam, giving macOS time to show and complete its permission dialog."""
+def configure_capture(cap: cv2.VideoCapture) -> None:
+    """Apply target resolution and FPS to an open VideoCapture."""
+    cap.set(cv2.CAP_PROP_FRAME_WIDTH, FRAME_WIDTH)
+    cap.set(cv2.CAP_PROP_FRAME_HEIGHT, FRAME_HEIGHT)
+    cap.set(cv2.CAP_PROP_FPS, 30)
+
+
+def sample_brightness(cap: cv2.VideoCapture, warmup_frames: int = 5) -> float:
+    """Read a few warmup frames and return the last frame's mean brightness."""
+    mean_val = 0.0
+    for _ in range(warmup_frames):
+        ok, frm = cap.read()
+        if ok and frm is not None:
+            mean_val = float(frm.mean())
+    return mean_val
+
+
+def open_camera(camera_index: int) -> Tuple[Optional[cv2.VideoCapture], int]:
+    """Open webcam, handle macOS permission dialog, and skip dark Continuity Camera."""
     cap = cv2.VideoCapture(camera_index)
-    if cap.isOpened():
-        return cap
-    cap.release()
-
-    # On macOS, the first cv2.VideoCapture() call triggers an async permission
-    # prompt ("status 0, requesting...") and returns immediately before the user
-    # can click Allow. Keep the event loop alive and retry briefly.
-    print(
-        "[Camera] Waiting for camera access...\n"
-        "If macOS asks for Camera permission, click 'Allow'."
-    )
-    for _ in range(5):
-        for _ in range(20):
-            cv2.waitKey(100)
-        cap = cv2.VideoCapture(camera_index)
-        if cap.isOpened():
-            return cap
+    if not cap.isOpened():
         cap.release()
+        # On macOS, the first cv2.VideoCapture() call triggers an async permission
+        # prompt ("status 0, requesting...") and returns immediately before the user
+        # can click Allow. Keep the event loop alive and retry briefly.
+        print(
+            "[Camera] Waiting for camera access...\n"
+            "If macOS asks for Camera permission, click 'Allow'."
+        )
+        for _ in range(5):
+            for _ in range(20):
+                cv2.waitKey(100)
+            cap = cv2.VideoCapture(camera_index)
+            if cap.isOpened():
+                break
+            cap.release()
 
-    print(
-        f"\n[Camera] Error: could not open webcam (index {camera_index}).\n"
-        "On macOS, grant Camera access to your Terminal / IDE under:\n"
-        "  System Settings -> Privacy & Security -> Camera\n"
-        "(Make sure 'Terminal' is toggled ON, then restart Terminal if needed.)"
-    )
-    while True:
-        try:
-            choice = input("Press Enter to retry after enabling Camera access (or 'q' + Enter to quit): ")
-        except (EOFError, KeyboardInterrupt):
-            return None
-        if choice.strip().lower() == "q":
-            return None
-        cap = cv2.VideoCapture(camera_index)
-        if cap.isOpened():
-            return cap
-        cap.release()
-        print("[Camera] Still unable to open camera. Please check Privacy & Security -> Camera.")
+    if not cap.isOpened():
+        print(
+            f"\n[Camera] Error: could not open webcam (index {camera_index}).\n"
+            "On macOS, grant Camera access to your Terminal / IDE under:\n"
+            "  System Settings -> Privacy & Security -> Camera\n"
+            "(Make sure 'Terminal' is toggled ON, then restart Terminal if needed.)"
+        )
+        while True:
+            try:
+                choice = input(
+                    "Press Enter to retry after enabling Camera access (or 'q' + Enter to quit): "
+                )
+            except (EOFError, KeyboardInterrupt):
+                return None, camera_index
+            if choice.strip().lower() == "q":
+                return None, camera_index
+            cap = cv2.VideoCapture(camera_index)
+            if cap.isOpened():
+                break
+            cap.release()
+            print("[Camera] Still unable to open camera. Please check Privacy & Security -> Camera.")
+
+    configure_capture(cap)
+    active_index = camera_index
+
+    # On macOS, Continuity Camera (iPhone) often takes index 0 even when lying face-down.
+    # If index 0 looks nearly black, probe index 1 and switch if it has a brighter image.
+    if camera_index == 0:
+        b0 = sample_brightness(cap)
+        if b0 < 25.0:
+            alt_cap = cv2.VideoCapture(1)
+            if alt_cap.isOpened():
+                configure_capture(alt_cap)
+                b1 = sample_brightness(alt_cap)
+                if b1 > b0 + 10.0:
+                    cap.release()
+                    cap = alt_cap
+                    active_index = 1
+                    print("[Camera] Index 0 looked dark (Continuity Camera); switched to index 1.")
+                else:
+                    alt_cap.release()
+
+    return cap, active_index
+
+
+def cycle_camera(current_cap: cv2.VideoCapture, current_index: int) -> Tuple[cv2.VideoCapture, int]:
+    """Try switching to the next available camera index (0 -> 1 -> 2)."""
+    for offset in (1, 2):
+        next_index = (current_index + offset) % 3
+        new_cap = cv2.VideoCapture(next_index)
+        if new_cap.isOpened():
+            configure_capture(new_cap)
+            current_cap.release()
+            print(f"[Camera] Switched to camera index {next_index}.")
+            return new_cap, next_index
+        new_cap.release()
+    return current_cap, current_index
 
 
 def main() -> None:
@@ -366,14 +420,10 @@ def main() -> None:
     music_available = start_background_music()
     music_muted = False
 
-    cap = open_camera(CAMERA_INDEX)
+    cap, active_cam_index = open_camera(CAMERA_INDEX)
     if cap is None:
         pygame.mixer.quit()
         return
-
-    cap.set(cv2.CAP_PROP_FRAME_WIDTH, FRAME_WIDTH)
-    cap.set(cv2.CAP_PROP_FRAME_HEIGHT, FRAME_HEIGHT)
-    cap.set(cv2.CAP_PROP_FPS, 30)
 
     mp_hands = mp.solutions.hands
     mp_pose = mp.solutions.pose
@@ -640,7 +690,7 @@ def main() -> None:
                 thickness=2,
                 font=cv2.FONT_HERSHEY_SIMPLEX,
             )
-            hint_text = "Press Q or Esc to quit"
+            hint_text = f"Q/Esc: Quit  |  C: Cam {active_cam_index}"
             if music_available:
                 hint_text += f"  |  M: Music {'OFF' if music_muted else 'ON'}"
             draw_outlined_text(
@@ -657,6 +707,10 @@ def main() -> None:
             key = cv2.waitKey(1) & 0xFF
             if key in (ord("q"), ord("Q"), 27):
                 break
+            if key in (ord("c"), ord("C")):
+                cap, active_cam_index = cycle_camera(cap, active_cam_index)
+                wrist_history.clear()
+                last_hand_seen.clear()
             if music_available and key in (ord("m"), ord("M")):
                 music_muted = not music_muted
                 if music_muted:
