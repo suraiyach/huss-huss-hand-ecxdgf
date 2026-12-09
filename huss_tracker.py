@@ -25,6 +25,8 @@ CAMERA_INDEX = 0
 FRAME_WIDTH = 960
 FRAME_HEIGHT = 540
 MIRROR_FEED = True
+AUTO_LOW_LIGHT_BOOST = True
+LOW_LIGHT_MEAN_THRESHOLD = 50.0
 
 # MediaPipe confidence thresholds
 HAND_MIN_DETECTION_CONFIDENCE = 0.7
@@ -326,18 +328,8 @@ def configure_capture(cap: cv2.VideoCapture) -> None:
     cap.set(cv2.CAP_PROP_FPS, 30)
 
 
-def sample_brightness(cap: cv2.VideoCapture, warmup_frames: int = 5) -> float:
-    """Read a few warmup frames and return the last frame's mean brightness."""
-    mean_val = 0.0
-    for _ in range(warmup_frames):
-        ok, frm = cap.read()
-        if ok and frm is not None:
-            mean_val = float(frm.mean())
-    return mean_val
-
-
 def open_camera(camera_index: int) -> Tuple[Optional[cv2.VideoCapture], int]:
-    """Open webcam, handle macOS permission dialog, and skip dark Continuity Camera."""
+    """Open webcam at camera_index, giving macOS time to complete its permission dialog."""
     cap = cv2.VideoCapture(camera_index)
     if not cap.isOpened():
         cap.release()
@@ -379,26 +371,7 @@ def open_camera(camera_index: int) -> Tuple[Optional[cv2.VideoCapture], int]:
             print("[Camera] Still unable to open camera. Please check Privacy & Security -> Camera.")
 
     configure_capture(cap)
-    active_index = camera_index
-
-    # On macOS, Continuity Camera (iPhone) often takes index 0 even when lying face-down.
-    # If index 0 looks nearly black, probe index 1 and switch if it has a brighter image.
-    if camera_index == 0:
-        b0 = sample_brightness(cap)
-        if b0 < 25.0:
-            alt_cap = cv2.VideoCapture(1)
-            if alt_cap.isOpened():
-                configure_capture(alt_cap)
-                b1 = sample_brightness(alt_cap)
-                if b1 > b0 + 10.0:
-                    cap.release()
-                    cap = alt_cap
-                    active_index = 1
-                    print("[Camera] Index 0 looked dark (Continuity Camera); switched to index 1.")
-                else:
-                    alt_cap.release()
-
-    return cap, active_index
+    return cap, camera_index
 
 
 def cycle_camera(current_cap: cv2.VideoCapture, current_index: int) -> Tuple[cv2.VideoCapture, int]:
@@ -460,6 +433,11 @@ def main() -> None:
 
     fps_smoothed = 0.0
     prev_time = time.perf_counter()
+    # Precompute fast gamma LUT (~0.55) to lift dim evening webcam feeds for hand detection
+    low_light_lut = np.array(
+        [min(255, int(round(((i / 255.0) ** 0.55) * 255.0))) for i in range(256)],
+        dtype=np.uint8,
+    )
 
     def trigger_sound(now: float, force: bool = False) -> None:
         nonlocal last_sound_time
@@ -486,6 +464,10 @@ def main() -> None:
 
             if MIRROR_FEED:
                 frame = cv2.flip(frame, 1)
+
+            frame_mean = float(frame[::8, ::8].mean())
+            if AUTO_LOW_LIGHT_BOOST and frame_mean < LOW_LIGHT_MEAN_THRESHOLD:
+                frame = cv2.LUT(frame, low_light_lut)
 
             now = time.perf_counter()
             dt = max(now - prev_time, 1e-6)
@@ -690,6 +672,17 @@ def main() -> None:
                 thickness=2,
                 font=cv2.FONT_HERSHEY_SIMPLEX,
             )
+            if frame_mean < 12.0:
+                draw_outlined_text(
+                    frame,
+                    "Camera is dark - uncover lens or press C to switch cam",
+                    (14, 70),
+                    font_scale=0.6,
+                    color=(0, 180, 255),
+                    thickness=2,
+                    font=cv2.FONT_HERSHEY_SIMPLEX,
+                )
+
             hint_text = f"Q/Esc: Quit  |  C: Cam {active_cam_index}"
             if music_available:
                 hint_text += f"  |  M: Music {'OFF' if music_muted else 'ON'}"
