@@ -3,6 +3,7 @@ HUSS Hand Tracker & Dab Detector
 Real-time webcam meme app built with OpenCV, MediaPipe Hands + Pose, and pygame.
 """
 
+import argparse
 from collections import deque
 import math
 from pathlib import Path
@@ -374,26 +375,57 @@ def open_camera(camera_index: int) -> Tuple[Optional[cv2.VideoCapture], int]:
     return cap, camera_index
 
 
+def switch_to_camera(
+    current_cap: cv2.VideoCapture, current_index: int, target_index: int
+) -> Tuple[cv2.VideoCapture, int]:
+    """Switch capture to target_index if it opens cleanly."""
+    if target_index == current_index:
+        return current_cap, current_index
+    new_cap = cv2.VideoCapture(target_index)
+    if new_cap.isOpened():
+        configure_capture(new_cap)
+        current_cap.release()
+        print(f"[Camera] Switched to camera index {target_index}.")
+        return new_cap, target_index
+    new_cap.release()
+    return current_cap, current_index
+
+
 def cycle_camera(current_cap: cv2.VideoCapture, current_index: int) -> Tuple[cv2.VideoCapture, int]:
     """Try switching to the next available camera index (0 -> 1 -> 2)."""
     for offset in (1, 2):
         next_index = (current_index + offset) % 3
-        new_cap = cv2.VideoCapture(next_index)
-        if new_cap.isOpened():
-            configure_capture(new_cap)
-            current_cap.release()
-            print(f"[Camera] Switched to camera index {next_index}.")
-            return new_cap, next_index
-        new_cap.release()
+        new_cap, new_index = switch_to_camera(current_cap, current_index, next_index)
+        if new_index != current_index:
+            return new_cap, new_index
     return current_cap, current_index
 
 
+def has_visible_face(cap: cv2.VideoCapture, pose) -> bool:
+    """Read a few warmup frames and return True if Pose sees a face/nose."""
+    pl = mp.solutions.pose.PoseLandmark
+    for _ in range(6):
+        ok, frm = cap.read()
+        if not ok or frm is None:
+            continue
+        rgb = cv2.cvtColor(frm, cv2.COLOR_BGR2RGB)
+        res = pose.process(rgb)
+        if res.pose_landmarks and res.pose_landmarks.landmark[pl.NOSE].visibility >= 0.5:
+            return True
+    return False
+
+
 def main() -> None:
+    parser = argparse.ArgumentParser(description="HUSS Hand Tracker & Dab Detector")
+    parser.add_argument("--cam", type=int, default=None, help="Webcam index (e.g. 0 or 1)")
+    args = parser.parse_args()
+
     huss_sound = create_huss_sound()
     music_available = start_background_music()
     music_muted = False
 
-    cap, active_cam_index = open_camera(CAMERA_INDEX)
+    start_index = CAMERA_INDEX if args.cam is None else args.cam
+    cap, active_cam_index = open_camera(start_index)
     if cap is None:
         pygame.mixer.quit()
         return
@@ -416,6 +448,20 @@ def main() -> None:
         min_detection_confidence=POSE_MIN_DETECTION_CONFIDENCE,
         min_tracking_confidence=POSE_MIN_TRACKING_CONFIDENCE,
     )
+
+    # If index 0 didn't detect a user in front of it (e.g., iPhone Continuity Camera
+    # took index 0), check index 1 and switch automatically if index 1 sees the user.
+    if args.cam is None and active_cam_index == 0 and not has_visible_face(cap, pose):
+        alt_cap = cv2.VideoCapture(1)
+        if alt_cap.isOpened():
+            configure_capture(alt_cap)
+            if has_visible_face(alt_cap, pose):
+                cap.release()
+                cap = alt_cap
+                active_cam_index = 1
+                print("[Camera] Front face detected on camera index 1; switched automatically.")
+            else:
+                alt_cap.release()
 
     # State tracking
     wrist_history: Dict[str, deque] = {}
@@ -683,7 +729,7 @@ def main() -> None:
                     font=cv2.FONT_HERSHEY_SIMPLEX,
                 )
 
-            hint_text = f"Q/Esc: Quit  |  C: Cam {active_cam_index}"
+            hint_text = f"Q/Esc: Quit  |  C or 0/1: Cam ({active_cam_index})"
             if music_available:
                 hint_text += f"  |  M: Music {'OFF' if music_muted else 'ON'}"
             draw_outlined_text(
@@ -702,6 +748,10 @@ def main() -> None:
                 break
             if key in (ord("c"), ord("C")):
                 cap, active_cam_index = cycle_camera(cap, active_cam_index)
+                wrist_history.clear()
+                last_hand_seen.clear()
+            elif key in (ord("0"), ord("1"), ord("2")):
+                cap, active_cam_index = switch_to_camera(cap, active_cam_index, int(chr(key)))
                 wrist_history.clear()
                 last_hand_seen.clear()
             if music_available and key in (ord("m"), ord("M")):
