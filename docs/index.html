@@ -1,0 +1,860 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Dab Tracking — HUSS Hand Tracker</title>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/pose/pose.js" crossorigin="anonymous"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js" crossorigin="anonymous"></script>
+  <style>
+    :root {
+      --bg: #0b0e14;
+      --card: #131924;
+      --border: #232d3f;
+      --text: #eef2f8;
+      --muted: #93a1b8;
+      --accent: #00ffb4;
+      --accent-2: #ff38b8;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: radial-gradient(circle at top, #182235 0%, var(--bg) 60%);
+      color: var(--text);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 20px 16px 36px;
+    }
+
+    .container {
+      width: 100%;
+      max-width: 980px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 14px 18px;
+    }
+
+    .title-group h1 {
+      margin: 0;
+      font-size: 1.3rem;
+      letter-spacing: 0.02em;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .badge {
+      font-size: 0.72rem;
+      font-weight: 700;
+      padding: 3px 8px;
+      border-radius: 999px;
+      background: rgba(0, 255, 180, 0.14);
+      color: var(--accent);
+      border: 1px solid rgba(0, 255, 180, 0.35);
+      text-transform: uppercase;
+    }
+
+    .title-group p {
+      margin: 4px 0 0;
+      font-size: 0.88rem;
+      color: var(--muted);
+    }
+
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+    }
+
+    button {
+      cursor: pointer;
+      border: 1px solid var(--border);
+      background: #1b2434;
+      color: var(--text);
+      font-weight: 600;
+      font-size: 0.88rem;
+      padding: 9px 14px;
+      border-radius: 10px;
+      transition: transform 0.08s ease, background 0.15s ease, border-color 0.15s ease;
+    }
+
+    button:hover:not(:disabled) {
+      background: #243045;
+      border-color: #3a4a68;
+    }
+
+    button:active:not(:disabled) {
+      transform: scale(0.98);
+    }
+
+    button:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+
+    button.primary {
+      background: var(--accent);
+      color: #06140f;
+      border-color: var(--accent);
+    }
+
+    button.primary:hover:not(:disabled) {
+      background: #33ffc4;
+    }
+
+    button.active-toggle {
+      border-color: rgba(0, 255, 180, 0.5);
+      color: var(--accent);
+    }
+
+    .stage-wrap {
+      position: relative;
+      width: 100%;
+      aspect-ratio: 16 / 9;
+      background: #06080c;
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      overflow: hidden;
+      box-shadow: 0 18px 50px rgba(0, 0, 0, 0.45);
+    }
+
+    canvas#outputCanvas {
+      width: 100%;
+      height: 100%;
+      display: block;
+      object-fit: contain;
+    }
+
+    .overlay-prompt {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      padding: 24px;
+      background: rgba(11, 14, 20, 0.82);
+      backdrop-filter: blur(4px);
+      gap: 12px;
+    }
+
+    .overlay-prompt.hidden {
+      display: none;
+    }
+
+    .overlay-prompt h2 {
+      margin: 0;
+      font-size: 1.35rem;
+    }
+
+    .overlay-prompt p {
+      margin: 0;
+      max-width: 480px;
+      color: var(--muted);
+      font-size: 0.94rem;
+      line-height: 1.45;
+    }
+
+    .bottom-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 12px;
+    }
+
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 13px 15px;
+    }
+
+    .card h3 {
+      margin: 0 0 6px;
+      font-size: 0.92rem;
+      color: var(--accent);
+    }
+
+    .card p, .card label {
+      margin: 0;
+      font-size: 0.85rem;
+      color: var(--muted);
+      line-height: 1.45;
+    }
+
+    .slider-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-top: 6px;
+    }
+
+    .slider-row input[type="range"] {
+      flex: 1;
+      accent-color: var(--accent);
+    }
+
+    .status-line {
+      font-size: 0.84rem;
+      color: var(--muted);
+      text-align: center;
+    }
+
+    .status-line strong {
+      color: var(--text);
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div class="title-group">
+        <h1>Dab Tracking <span class="badge">Live Web Demo</span></h1>
+        <p>Real-time MediaPipe Hands &amp; Pose meme tracker — runs locally in your browser</p>
+      </div>
+      <div class="controls">
+        <button id="startBtn" class="primary">Start Camera</button>
+        <button id="stopBtn" disabled>Stop</button>
+        <button id="musicBtn" class="active-toggle">Music: ON</button>
+        <button id="sfxBtn" class="active-toggle">SFX: ON</button>
+      </div>
+    </header>
+
+    <div class="stage-wrap">
+      <canvas id="outputCanvas" width="960" height="540"></canvas>
+      <div id="overlayPrompt" class="overlay-prompt">
+        <h2>Ready to Track Your Hands</h2>
+        <p id="overlayMessage">
+          Click <strong>Start Camera</strong> to enable your webcam and audio. Everything runs locally on your device — no video leaves your browser.
+        </p>
+        <button id="overlayStartBtn" class="primary">Start Camera &amp; Audio</button>
+      </div>
+    </div>
+
+    <div class="status-line" id="statusLine">
+      Status: <strong>Idle</strong> — click Start Camera to load MediaPipe models.
+    </div>
+
+    <div class="bottom-grid">
+      <div class="card">
+        <h3>1. Quick Hand Flick</h3>
+        <p>Move either hand rapidly to spawn a randomized glowing <strong>HUSS</strong> popup and trigger the sound effect.</p>
+      </div>
+      <div class="card">
+        <h3>2. Dab Detector</h3>
+        <p>Cross an arm in front of your face with a bent elbow to trigger <strong>HUSS HUSS HUSS</strong> and 3 rapid hits.</p>
+      </div>
+      <div class="card">
+        <h3>3. Sensitivity &amp; Volume</h3>
+        <div class="slider-row">
+          <label for="thresholdSlider">Flick Sensitivity</label>
+          <input id="thresholdSlider" type="range" min="45" max="150" value="90" />
+          <span id="thresholdVal">90px</span>
+        </div>
+        <div class="slider-row">
+          <label for="musicVolSlider">Music Vol</label>
+          <input id="musicVolSlider" type="range" min="0" max="100" value="55" />
+          <span id="musicVolVal">55%</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <video id="webcamVideo" playsinline muted style="display: none;"></video>
+  <audio id="bgMusic" src="./huss_music.m4a" loop preload="auto"></audio>
+
+  <script>
+    (() => {
+      // =========================================================================
+      // Tunable Constants (aligned with huss_tracker.py)
+      // =========================================================================
+      const FRAME_WIDTH = 960;
+      const FRAME_HEIGHT = 540;
+      const BBOX_PADDING_PX = 18;
+      const BBOX_COLOR = "#00ffb4";
+
+      const MOVEMENT_WINDOW_FRAMES = 5;
+      const MOVEMENT_MAX_AGE_SEC = 0.25;
+      let movementThresholdPx = 90;
+      const HUSS_COOLDOWN_SEC = 0.35;
+
+      const HUSS_FADE_TIME_SEC = 0.8;
+      const HUSS_FLOAT_PX = 65;
+
+      const DAB_NOSE_HEIGHT_RATIO = 0.55;
+      const DAB_NOSE_CROSS_RATIO = 0.70;
+      const DAB_MAX_ELBOW_ANGLE_DEG = 120.0;
+      const DAB_MIN_VISIBILITY = 0.5;
+      const DAB_COOLDOWN_SEC = 1.8;
+      const DAB_BANNER_DURATION_SEC = 1.4;
+
+      const SOUND_COOLDOWN_SEC = 0.35;
+      const DAB_SOUND_INTERVAL_SEC = 0.22;
+
+      const MEME_COLORS = [
+        "#ffff00", // Yellow
+        "#00ffff", // Cyan
+        "#ff32b4", // Hot Pink
+        "#64ff32", // Neon Lime
+        "#ff8c00", // Vivid Orange
+        "#dc5aff", // Magenta
+        "#d2ff5a", // Mint
+      ];
+
+      // =========================================================================
+      // DOM Elements
+      // =========================================================================
+      const video = document.getElementById("webcamVideo");
+      const canvas = document.getElementById("outputCanvas");
+      const ctx = canvas.getContext("2d");
+      const mirrorCanvas = document.createElement("canvas");
+      mirrorCanvas.width = FRAME_WIDTH;
+      mirrorCanvas.height = FRAME_HEIGHT;
+      const mirrorCtx = mirrorCanvas.getContext("2d");
+
+      const bgMusic = document.getElementById("bgMusic");
+      const startBtn = document.getElementById("startBtn");
+      const overlayStartBtn = document.getElementById("overlayStartBtn");
+      const stopBtn = document.getElementById("stopBtn");
+      const musicBtn = document.getElementById("musicBtn");
+      const sfxBtn = document.getElementById("sfxBtn");
+      const overlayPrompt = document.getElementById("overlayPrompt");
+      const overlayMessage = document.getElementById("overlayMessage");
+      const statusLine = document.getElementById("statusLine");
+
+      const thresholdSlider = document.getElementById("thresholdSlider");
+      const thresholdVal = document.getElementById("thresholdVal");
+      const musicVolSlider = document.getElementById("musicVolSlider");
+      const musicVolVal = document.getElementById("musicVolVal");
+
+      // =========================================================================
+      // Audio Engine (Web Audio API + huss.mp3 with synth fallback)
+      // =========================================================================
+      let audioCtx = null;
+      let hussBuffer = null;
+      let sfxEnabled = true;
+      let musicEnabled = true;
+
+      async function initAudio() {
+        if (!audioCtx) {
+          const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+          audioCtx = new AudioContextClass();
+        }
+        if (audioCtx.state === "suspended") {
+          await audioCtx.resume();
+        }
+        if (!hussBuffer) {
+          try {
+            const resp = await fetch("./huss.mp3");
+            if (resp.ok) {
+              const arrayBuf = await resp.arrayBuffer();
+              hussBuffer = await audioCtx.decodeAudioData(arrayBuf);
+            }
+          } catch (err) {
+            console.warn("Could not load huss.mp3, using Web Audio synth fallback:", err);
+          }
+        }
+      }
+
+      function playSynthFallback() {
+        if (!audioCtx) return;
+        const sr = audioCtx.sampleRate;
+        const dur = 0.24;
+        const buf = audioCtx.createBuffer(1, Math.floor(sr * dur), sr);
+        const data = buf.getChannelData(0);
+        for (let i = 0; i < data.length; i++) {
+          const t = i / sr;
+          const env = Math.exp(-t * 14) * Math.min(1, t / 0.01);
+          data[i] = (Math.random() * 2 - 1) * env * 0.6;
+        }
+        const src = audioCtx.createBufferSource();
+        src.buffer = buf;
+        const filter = audioCtx.createBiquadFilter();
+        filter.type = "bandpass";
+        filter.frequency.value = 2400;
+        filter.Q.value = 1.5;
+        src.connect(filter);
+        filter.connect(audioCtx.destination);
+        src.start();
+      }
+
+      function playHussSfx() {
+        if (!sfxEnabled || !audioCtx) return;
+        if (hussBuffer) {
+          const src = audioCtx.createBufferSource();
+          src.buffer = hussBuffer;
+          const gain = audioCtx.createGain();
+          gain.gain.value = 1.0;
+          src.connect(gain);
+          gain.connect(audioCtx.destination);
+          src.start();
+        } else {
+          playSynthFallback();
+        }
+      }
+
+      function syncMusicState(running) {
+        bgMusic.volume = Number(musicVolSlider.value) / 100;
+        if (running && musicEnabled) {
+          bgMusic.play().catch(() => {});
+        } else {
+          bgMusic.pause();
+        }
+      }
+
+      // =========================================================================
+      // MediaPipe & Tracking State
+      // =========================================================================
+      let handsModel = null;
+      let poseModel = null;
+      let latestHandResults = null;
+      let latestPoseResults = null;
+
+      let mediaStream = null;
+      let isRunning = false;
+      let isInferring = false;
+      let rafId = null;
+
+      const wristHistory = new Map();
+      const lastHandSeen = new Map();
+      const lastHussTime = new Map();
+      let lastSoundTime = 0;
+      let lastDabTime = 0;
+      let dabBannerUntil = 0;
+      let dabBannerColor = MEME_COLORS[0];
+      let popups = [];
+      let pendingSoundTimes = [];
+
+      let fpsSmoothed = 0;
+      let prevTimeSec = performance.now() / 1000;
+
+      function initMediaPipe() {
+        if (handsModel && poseModel) return;
+
+        handsModel = new window.Hands({
+          locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`,
+        });
+        handsModel.setOptions({
+          maxNumHands: 2,
+          modelComplexity: 1,
+          minDetectionConfidence: 0.7,
+          minTrackingConfidence: 0.6,
+        });
+        handsModel.onResults((res) => {
+          latestHandResults = res;
+        });
+
+        poseModel = new window.Pose({
+          locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/pose/${file}`,
+        });
+        poseModel.setOptions({
+          modelComplexity: 0,
+          smoothLandmarks: true,
+          minDetectionConfidence: 0.6,
+          minTrackingConfidence: 0.6,
+        });
+        poseModel.onResults((res) => {
+          latestPoseResults = res;
+        });
+      }
+
+      // =========================================================================
+      // Dab Geometry & Rendering Helpers
+      // =========================================================================
+      function computeAngleDeg(a, b, c) {
+        const bax = a.x - b.x;
+        const bay = a.y - b.y;
+        const bcx = c.x - b.x;
+        const bcy = c.y - b.y;
+        const magBa = Math.hypot(bax, bay);
+        const magBc = Math.hypot(bcx, bcy);
+        if (magBa < 1e-6 || magBc < 1e-6) return 180;
+        const cos = Math.max(-1, Math.min(1, (bax * bcx + bay * bcy) / (magBa * magBc)));
+        return (Math.acos(cos) * 180) / Math.PI;
+      }
+
+      function isArmDabbing(nose, shoulder, elbow, wrist, shoulderWidth) {
+        const minVis = Math.min(
+          nose.visibility ?? 0,
+          shoulder.visibility ?? 0,
+          elbow.visibility ?? 0,
+          wrist.visibility ?? 0
+        );
+        if (minVis < DAB_MIN_VISIBILITY) return false;
+        if (Math.abs(wrist.y - nose.y) > DAB_NOSE_HEIGHT_RATIO * shoulderWidth) return false;
+
+        const wristToNoseX = Math.abs(wrist.x - nose.x);
+        const elbowToNoseX = Math.abs(elbow.x - nose.x);
+        if (wristToNoseX > DAB_NOSE_CROSS_RATIO * shoulderWidth) return false;
+        if (wristToNoseX >= elbowToNoseX) return false;
+
+        return computeAngleDeg(shoulder, elbow, wrist) <= DAB_MAX_ELBOW_ANGLE_DEG;
+      }
+
+      function detectDab(poseLandmarks) {
+        if (!poseLandmarks || poseLandmarks.length < 17) return false;
+        const nose = poseLandmarks[0];
+        const lSh = poseLandmarks[11];
+        const rSh = poseLandmarks[12];
+        if (Math.min(lSh.visibility ?? 0, rSh.visibility ?? 0) < DAB_MIN_VISIBILITY) {
+          return false;
+        }
+        const shoulderWidth = Math.hypot(lSh.x - rSh.x, lSh.y - rSh.y);
+        if (shoulderWidth < 0.05) return false;
+
+        return (
+          isArmDabbing(nose, lSh, poseLandmarks[13], poseLandmarks[15], shoulderWidth) ||
+          isArmDabbing(nose, rSh, poseLandmarks[14], poseLandmarks[16], shoulderWidth)
+        );
+      }
+
+      function drawOutlinedText(text, x, y, fontPx, color, align = "center", alpha = 1.0) {
+        if (alpha <= 0.01) return;
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.font = `900 ${Math.round(fontPx)}px Impact, "Arial Black", system-ui, sans-serif`;
+        ctx.textAlign = align;
+        ctx.textBaseline = "middle";
+        ctx.lineJoin = "round";
+        ctx.lineWidth = Math.max(5, Math.round(fontPx * 0.16));
+        ctx.strokeStyle = "#000000";
+        ctx.strokeText(text, x, y);
+        ctx.fillStyle = color;
+        ctx.fillText(text, x, y);
+        ctx.restore();
+      }
+
+      function triggerSound(nowSec, force = false) {
+        if (force || nowSec - lastSoundTime >= SOUND_COOLDOWN_SEC) {
+          playHussSfx();
+          lastSoundTime = nowSec;
+        }
+      }
+
+      // =========================================================================
+      // Main Render & Inference Loop
+      // =========================================================================
+      function processFrame() {
+        if (!isRunning) return;
+
+        const nowSec = performance.now() / 1000;
+        const dt = Math.max(nowSec - prevTimeSec, 1e-6);
+        prevTimeSec = nowSec;
+        const instFps = 1 / dt;
+        fpsSmoothed = fpsSmoothed === 0 ? instFps : 0.9 * fpsSmoothed + 0.1 * instFps;
+
+        if (video.readyState >= 2) {
+          // Draw mirrored video frame so MediaPipe Hands matches selfie orientation
+          mirrorCtx.save();
+          mirrorCtx.translate(FRAME_WIDTH, 0);
+          mirrorCtx.scale(-1, 1);
+          mirrorCtx.drawImage(video, 0, 0, FRAME_WIDTH, FRAME_HEIGHT);
+          mirrorCtx.restore();
+
+          ctx.drawImage(mirrorCanvas, 0, 0, FRAME_WIDTH, FRAME_HEIGHT);
+
+          // Kick off MediaPipe inference without blocking animation loop
+          if (!isInferring && handsModel && poseModel) {
+            isInferring = true;
+            Promise.all([
+              handsModel.send({ image: mirrorCanvas }),
+              poseModel.send({ image: mirrorCanvas }),
+            ])
+              .catch((err) => console.warn("MediaPipe frame error:", err))
+              .finally(() => {
+                isInferring = false;
+              });
+          }
+        }
+
+        // 1. Hand landmarks, bounding boxes, labels & quick-movement HUSS
+        const seenKeys = new Set();
+        const multiHandLandmarks = latestHandResults?.multiHandLandmarks || [];
+        const multiHandedness = latestHandResults?.multiHandedness || [];
+
+        for (let idx = 0; idx < multiHandLandmarks.length; idx++) {
+          const landmarks = multiHandLandmarks[idx];
+          const rawLabel = multiHandedness[idx]?.label || "Hand";
+          const displayLabel =
+            rawLabel === "Left" || rawLabel === "Right" ? `${rawLabel} Hand` : rawLabel;
+          const trackKey = seenKeys.has(displayLabel) ? `${displayLabel}_${idx}` : displayLabel;
+          seenKeys.add(trackKey);
+
+          if (window.drawConnectors && window.HAND_CONNECTIONS) {
+            window.drawConnectors(ctx, landmarks, window.HAND_CONNECTIONS, {
+              color: "#ffffff",
+              lineWidth: 2,
+            });
+          }
+          if (window.drawLandmarks) {
+            window.drawLandmarks(ctx, landmarks, {
+              color: "#ff38b8",
+              lineWidth: 1,
+              radius: 3.5,
+            });
+          }
+
+          let minX = FRAME_WIDTH;
+          let minY = FRAME_HEIGHT;
+          let maxX = 0;
+          let maxY = 0;
+          for (const lm of landmarks) {
+            const px = lm.x * FRAME_WIDTH;
+            const py = lm.y * FRAME_HEIGHT;
+            if (px < minX) minX = px;
+            if (py < minY) minY = py;
+            if (px > maxX) maxX = px;
+            if (py > maxY) maxY = py;
+          }
+          const x1 = Math.max(0, minX - BBOX_PADDING_PX);
+          const y1 = Math.max(0, minY - BBOX_PADDING_PX);
+          const x2 = Math.min(FRAME_WIDTH - 1, maxX + BBOX_PADDING_PX);
+          const y2 = Math.min(FRAME_HEIGHT - 1, maxY + BBOX_PADDING_PX);
+
+          ctx.save();
+          ctx.strokeStyle = BBOX_COLOR;
+          ctx.lineWidth = 2.5;
+          ctx.strokeRect(x1, y1, x2 - x1, y2 - y1);
+
+          ctx.font = "700 16px -apple-system, BlinkMacSystemFont, sans-serif";
+          const labelW = ctx.measureText(displayLabel).width + 14;
+          const pillY = Math.max(0, y1 - 26);
+          ctx.fillStyle = BBOX_COLOR;
+          ctx.fillRect(x1, pillY, labelW, 26);
+          ctx.fillStyle = "#000000";
+          ctx.textBaseline = "middle";
+          ctx.fillText(displayLabel, x1 + 7, pillY + 13);
+          ctx.restore();
+
+          // Wrist (landmark 0) tracking
+          const wristX = landmarks[0].x * FRAME_WIDTH;
+          const wristY = landmarks[0].y * FRAME_HEIGHT;
+
+          if (nowSec - (lastHandSeen.get(trackKey) ?? 0) > MOVEMENT_MAX_AGE_SEC) {
+            wristHistory.set(trackKey, []);
+          }
+          const history = wristHistory.get(trackKey) || [];
+          history.push({ t: nowSec, x: wristX, y: wristY });
+          if (history.length > MOVEMENT_WINDOW_FRAMES) history.shift();
+          while (history.length > 1 && nowSec - history[0].t > MOVEMENT_MAX_AGE_SEC) {
+            history.shift();
+          }
+          wristHistory.set(trackKey, history);
+          lastHandSeen.set(trackKey, nowSec);
+
+          if (history.length >= 2) {
+            let maxDist = 0;
+            for (let i = 0; i < history.length - 1; i++) {
+              const d = Math.hypot(wristX - history[i].x, wristY - history[i].y);
+              if (d > maxDist) maxDist = d;
+            }
+            if (
+              maxDist >= movementThresholdPx &&
+              nowSec - (lastHussTime.get(trackKey) ?? 0) >= HUSS_COOLDOWN_SEC
+            ) {
+              lastHussTime.set(trackKey, nowSec);
+              history.length = 0;
+              popups.push({
+                x: Math.max(80, Math.min(FRAME_WIDTH - 80, wristX)),
+                y: Math.max(60, Math.min(FRAME_HEIGHT - 40, y1 - 16)),
+                created: nowSec,
+                color: MEME_COLORS[Math.floor(Math.random() * MEME_COLORS.length)],
+              });
+              triggerSound(nowSec);
+            }
+          }
+        }
+
+        // 2. Dab detector ("HUSS HUSS HUSS" + 3x rapid sound)
+        if (
+          detectDab(latestPoseResults?.poseLandmarks) &&
+          nowSec - lastDabTime >= DAB_COOLDOWN_SEC
+        ) {
+          lastDabTime = nowSec;
+          dabBannerUntil = nowSec + DAB_BANNER_DURATION_SEC;
+          dabBannerColor = MEME_COLORS[Math.floor(Math.random() * MEME_COLORS.length)];
+          for (let i = 0; i < 3; i++) {
+            pendingSoundTimes.push(nowSec + i * DAB_SOUND_INTERVAL_SEC);
+          }
+        }
+
+        if (pendingSoundTimes.length > 0) {
+          const remaining = [];
+          for (const schedT of pendingSoundTimes) {
+            if (nowSec >= schedT) {
+              triggerSound(nowSec, true);
+            } else {
+              remaining.push(schedT);
+            }
+          }
+          pendingSoundTimes = remaining;
+        }
+
+        // 3. Floating "HUSS" popups
+        const activePopups = [];
+        for (const p of popups) {
+          const elapsed = nowSec - p.created;
+          if (elapsed >= HUSS_FADE_TIME_SEC) continue;
+          activePopups.push(p);
+
+          const progress = elapsed / HUSS_FADE_TIME_SEC;
+          const scaleMult =
+            progress < 0.25
+              ? 0.75 + 0.45 * (progress / 0.25)
+              : 1.2 - 0.15 * ((progress - 0.25) / 0.75);
+          const floatY = p.y - HUSS_FLOAT_PX * progress;
+          const alpha =
+            progress < 0.3 ? 1.0 : Math.max(0.0, 1.0 - (progress - 0.3) / 0.7);
+
+          drawOutlinedText("HUSS", p.x, floatY, 54 * scaleMult, p.color, "center", alpha);
+        }
+        popups = activePopups;
+
+        // 4. "HUSS HUSS HUSS" dab banner
+        if (nowSec < dabBannerUntil) {
+          const remaining = dabBannerUntil - nowSec;
+          const progress = 1 - remaining / DAB_BANNER_DURATION_SEC;
+          const pulse = 1 + 0.12 * Math.sin(progress * Math.PI * 6);
+          const alpha = Math.min(1, remaining / 0.35);
+          drawOutlinedText(
+            "HUSS HUSS HUSS",
+            FRAME_WIDTH / 2,
+            FRAME_HEIGHT * 0.22,
+            72 * pulse,
+            dabBannerColor,
+            "center",
+            alpha
+          );
+        }
+
+        // 5. FPS counter
+        drawOutlinedText(
+          `FPS: ${fpsSmoothed.toFixed(1)}`,
+          16,
+          28,
+          24,
+          "#00ff8c",
+          "left",
+          1.0
+        );
+
+        rafId = requestAnimationFrame(processFrame);
+      }
+
+      // =========================================================================
+      // Start / Stop Controls
+      // =========================================================================
+      async function startApp() {
+        if (isRunning) return;
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+          overlayMessage.textContent =
+            "Camera API unavailable. Open this page via HTTPS (GitHub Pages) or http://localhost.";
+          return;
+        }
+
+        startBtn.disabled = true;
+        overlayStartBtn.disabled = true;
+        statusLine.innerHTML = "Status: <strong>Starting camera &amp; loading MediaPipe models...</strong>";
+
+        try {
+          await initAudio();
+          initMediaPipe();
+
+          mediaStream = await navigator.mediaDevices.getUserMedia({
+            video: { width: { ideal: FRAME_WIDTH }, height: { ideal: FRAME_HEIGHT }, facingMode: "user" },
+            audio: false,
+          });
+          video.srcObject = mediaStream;
+          await video.play();
+
+          isRunning = true;
+          stopBtn.disabled = false;
+          overlayPrompt.classList.add("hidden");
+          syncMusicState(true);
+          statusLine.innerHTML =
+            "Status: <strong>Live</strong> — move a hand fast or dab in front of the camera!";
+          prevTimeSec = performance.now() / 1000;
+          rafId = requestAnimationFrame(processFrame);
+        } catch (err) {
+          console.error(err);
+          startBtn.disabled = false;
+          overlayStartBtn.disabled = false;
+          overlayMessage.textContent =
+            "Could not access webcam. Allow camera permission in your browser and try again.";
+          statusLine.innerHTML = "Status: <strong>Camera blocked or unavailable</strong>";
+        }
+      }
+
+      function stopApp() {
+        isRunning = false;
+        if (rafId !== null) {
+          cancelAnimationFrame(rafId);
+          rafId = null;
+        }
+        if (mediaStream) {
+          for (const track of mediaStream.getTracks()) track.stop();
+          mediaStream = null;
+        }
+        video.srcObject = null;
+        syncMusicState(false);
+        startBtn.disabled = false;
+        overlayStartBtn.disabled = false;
+        stopBtn.disabled = true;
+        overlayPrompt.classList.remove("hidden");
+        ctx.clearRect(0, 0, FRAME_WIDTH, FRAME_HEIGHT);
+        statusLine.innerHTML = "Status: <strong>Stopped</strong>";
+      }
+
+      startBtn.addEventListener("click", startApp);
+      overlayStartBtn.addEventListener("click", startApp);
+      stopBtn.addEventListener("click", stopApp);
+
+      musicBtn.addEventListener("click", () => {
+        musicEnabled = !musicEnabled;
+        musicBtn.textContent = `Music: ${musicEnabled ? "ON" : "OFF"}`;
+        musicBtn.classList.toggle("active-toggle", musicEnabled);
+        syncMusicState(isRunning);
+      });
+
+      sfxBtn.addEventListener("click", () => {
+        sfxEnabled = !sfxEnabled;
+        sfxBtn.textContent = `SFX: ${sfxEnabled ? "ON" : "OFF"}`;
+        sfxBtn.classList.toggle("active-toggle", sfxEnabled);
+      });
+
+      thresholdSlider.addEventListener("input", () => {
+        movementThresholdPx = Number(thresholdSlider.value);
+        thresholdVal.textContent = `${movementThresholdPx}px`;
+      });
+
+      musicVolSlider.addEventListener("input", () => {
+        const val = Number(musicVolSlider.value);
+        musicVolVal.textContent = `${val}%`;
+        bgMusic.volume = val / 100;
+      });
+    })();
+  </script>
+</body>
+</html>
